@@ -1,0 +1,52 @@
+# Entorno y secretos
+.env
+.env.*
+!.env.example
+
+# Python bytecode y cachés
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Entornos virtuales
+venv/
+.venv/
+env/
+ENV/
+
+# Bases de datos y archivos locales generados en ejecución
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+services/bcv_cache.json
+reportes/
+scratch/
+
+# Cachés de imágenes y archivos temporales
+assets/cache_productos/*
+!assets/cache_productos/.gitkeep
+assets/cache_promos/*
+!assets/cache_promos/.gitkeep
+cache/
+downloads/
+
+# Builds, empaquetado y distribución
+build/
+dist/
+*.egg-info/
+*.spec
+*.apk
+*.aab
+
+# IDEs y sistema operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
