@@ -46,6 +46,10 @@ from views.ui_helpers import (
     sombra_tarjeta,
 )
 from views.ventas_view import VentasView
+from utils.env_validator import validate_environment
+from utils.logger import get_logger
+
+logger = get_logger("main")
 
 
 class SistemaPOSMobile:
@@ -53,6 +57,7 @@ class SistemaPOSMobile:
 
     def __init__(self, page: ft.Page) -> None:
         self.page = page
+        self.env_report = validate_environment()
         self.supabase_svc = SupabaseService()
         self.db = DatabaseManager()
 

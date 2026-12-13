@@ -17,8 +17,9 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import config
+from utils.logger import get_logger
 
-logger = logging.getLogger("ocr_local_service")
+logger = get_logger("ocr_local_service")
 
 # -----------------------------------------------------------------------------
 # 1. Mapeo Oficial de Códigos Bancarios de 4 Dígitos (SUDEBAN Venezuela)

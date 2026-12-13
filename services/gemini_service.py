@@ -34,7 +34,9 @@ from services.ocr_local_service import (
     verificar_seguridad_comprobante,
 )
 
-logger = logging.getLogger("gemini_service")
+from utils.logger import get_logger
+
+logger = get_logger("gemini_service")
 
 
 # Cascada acotada: máximo 2 modelos ultra-rápidos activos (respuesta ~1.1s)
@@ -384,7 +386,7 @@ def generar_mensaje_cobro(
         return texto
 
     except Exception as exc:
-        print(f"Error generando mensaje de cobro con Gemini: {exc}")
+        logger.warning("Error generando mensaje de cobro con Gemini: %s", exc)
         return fallback
 
 
@@ -462,7 +464,7 @@ def generar_resumen_cierre(
         return texto
 
     except Exception as exc:
-        print(f"Error generando resumen de cierre con Gemini: {exc}")
+        logger.warning("Error generando resumen de cierre con Gemini: %s", exc)
         return fallback
 
 
@@ -623,7 +625,7 @@ def buscar_productos_por_intencion(
         return _fallback_busqueda()
 
     except Exception as exc:
-        print(f"Error en búsqueda semántica con Gemini: {exc}")
+        logger.warning("Error en búsqueda semántica con Gemini: %s", exc)
         return _fallback_busqueda()
 
 
@@ -686,7 +688,7 @@ def generar_mensaje_apartado_vencido(cliente_nombre: str, productos: list) -> st
         return texto if texto else fallback
 
     except Exception as exc:
-        print(f"Error generando mensaje de apartado vencido con Gemini: {exc}")
+        logger.warning("Error generando mensaje de apartado vencido con Gemini: %s", exc)
         return fallback
 
 

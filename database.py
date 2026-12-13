@@ -9,8 +9,13 @@ automático en caso de error) para el Sistema POS y Control de Inventario.
 import os
 import sys
 import sqlite3
+import uuid
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
+
+from utils.logger import get_logger
+
+logger = get_logger("database")
 
 
 def obtener_ruta_base() -> str:
@@ -72,50 +77,71 @@ APARTADO_PARCIAL = "Entregado Parcial"
 APARTADO_COMPLETADO = "Completado"
 APARTADO_CANCELADO = "Cancelado"
 
-# Catálogo oficial (código, nombre, descripción, precio base en USD)
-CATALOGO_OFICIAL = [
-    ("PRD-001", "Protector Solar 60+ (50g)", "Protector solar FPS 60+", 10.00),
-    ("PRD-002", "Limpiador Concentrado Maravilloso Lavanda (200ml)", "Limpiador concentrado aroma lavanda", 5.00),
-    ("PRD-003", "Jabón de Glicerina Facial (100g)", "Jabón facial de glicerina", 5.00),
-    ("PRD-004", "Kit Lavado", "Kit de lavado", 12.50),
-    ("PRD-005", "Kit Higiene", "Kit de higiene", 12.50),
-    ("PRD-006", "Mini Kit Higiene", "Kit de higiene en presentación mini", 8.00),
-    ("PRD-007", "Champú para Niños (295ml)", "Champú infantil", 9.00),
-    ("PRD-008", "Jabón / Gel Íntimo (295ml)", "Jabón o gel de higiene íntima", 9.00),
-    ("PRD-009", "Alisado Orgánico (295ml)", "Tratamiento de alisado orgánico", 20.00),
-    ("PRD-010", "Acondicionador (295ml)", "Acondicionador capilar", 9.00),
-    ("PRD-011", "Crema Hidratante Corporal (Field Peony / Oriental Rouge 295ml)",
-     "Crema hidratante corporal, fragancias Field Peony / Oriental Rouge", 10.00),
-]
+# Catálogo base opcional (vacío por defecto para Zero-Config Startup; usar seed_demo.py para demo)
+CATALOGO_OFICIAL: List[Tuple[str, str, str, float]] = []
 
 class DatabaseManager:
-    """
-    Clase gestora de la base de datos SQLite para el Sistema POS.
-    Implementa transacciones atómicas, validación de inventario y manejo de errores.
+    """Gestor de base de datos SQLite Offline-First para el Sistema POS.
+
+    Implementa creación automática de esquema relacional, soporte aislado en memoria
+    (``:memory:``), transacciones atómicas con rollback y control de inventario/Kardex.
     """
 
-    def __init__(self, db_path: str = DB_PATH) -> None:
+    def __init__(self, db_path: str = DB_PATH, auto_seed: bool = False) -> None:
+        """Inicializa el gestor y asegura que el esquema SQLite esté listo.
+
+        Args:
+            db_path: Ruta del archivo SQLite o ``":memory:"`` para pruebas aisladas.
+            auto_seed: Si es ``True`` y existe ``CATALOGO_OFICIAL``, siembra catálogo inicial.
+        """
         self.db_path = db_path
+        self.auto_seed = auto_seed
+        self._is_memory = db_path == ":memory:"
+        self._memory_uri: Optional[str] = None
+        self._memory_anchor: Optional[sqlite3.Connection] = None
+
+        if self._is_memory:
+            self._memory_uri = f"file:pos_mem_{uuid.uuid4().hex}?mode=memory&cache=shared"
+            self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True, timeout=10.0)
+        else:
+            parent_dir = os.path.dirname(os.path.abspath(db_path))
+            if parent_dir:
+                os.makedirs(parent_dir, exist_ok=True)
+
         self.inicializar_bd()
 
+    def close(self) -> None:
+        """Libera la conexión ancla cuando la instancia opera sobre una base ``:memory:``."""
+        if self._memory_anchor is not None:
+            try:
+                self._memory_anchor.close()
+            except Exception:
+                pass
+            self._memory_anchor = None
+
+    def __del__(self) -> None:
+        self.close()
+
     def obtener_conexion(self) -> sqlite3.Connection:
+        """Crea y retorna una conexión SQLite configurada con llaves foráneas y WAL.
+
+        Returns:
+            Conexión :class:`sqlite3.Connection` con ``row_factory = sqlite3.Row``.
         """
-        Crea y retorna una conexión configurada a la base de datos SQLite.
-        - Timeout de 10.0s para evitar bloqueos por concurrencia.
-        - Activa soporte de llaves foráneas (PRAGMA foreign_keys = ON).
-        - Activa modo WAL (Write-Ahead Logging) para lecturas/escrituras concurrentes sin esperas.
-        - Configura PRAGMAs de alto rendimiento para almacenamiento flash de smartphones.
-        """
-        conn = sqlite3.connect(self.db_path, timeout=10.0)
+        if self._is_memory and self._memory_uri:
+            conn = sqlite3.connect(self._memory_uri, uri=True, timeout=10.0)
+        else:
+            conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        try:
-            conn.execute("PRAGMA journal_mode = WAL;")
-            conn.execute("PRAGMA synchronous = NORMAL;")
-            conn.execute("PRAGMA cache_size = -32000;")
-            conn.execute("PRAGMA temp_store = MEMORY;")
-        except Exception:
-            pass
+        if not self._is_memory:
+            try:
+                conn.execute("PRAGMA journal_mode = WAL;")
+                conn.execute("PRAGMA synchronous = NORMAL;")
+                conn.execute("PRAGMA cache_size = -32000;")
+                conn.execute("PRAGMA temp_store = MEMORY;")
+            except Exception:
+                pass
         return conn
 
     @staticmethod
@@ -223,12 +249,9 @@ class DatabaseManager:
 
     @staticmethod
     def _sembrar_catalogo(cursor: sqlite3.Cursor) -> None:
-        """
-        Elimina productos demostrativos antiguos (códigos 7591...) y asegura que los 11
-        productos del catálogo oficial de Ideal estén presentes con sus IDs canónicos (1..11),
-        códigos PRD-001..PRD-011, precios base en USD e imágenes oficiales, fusionando
-        cualquier duplicado sin romper llaves foráneas.
-        """
+        """Siembra el catálogo base opcional cuando `auto_seed=True` y `CATALOGO_OFICIAL` tiene datos."""
+        if not CATALOGO_OFICIAL:
+            return
         cursor.execute(
             "DELETE FROM detalle_ventas WHERE producto_id IN (SELECT id FROM productos WHERE codigo_barras LIKE '7591%');"
         )
@@ -574,8 +597,9 @@ class DatabaseManager:
             # Migración no destructiva de bases creadas con versiones anteriores
             self._migrar_esquema(cursor)
 
-            # Catálogo oficial: inserta los productos que falten (nunca pisa precios/stock editados)
-            self._sembrar_catalogo(cursor)
+            # Catálogo base opcional (desactivado por defecto; usar seed_demo.py para demo)
+            if self.auto_seed and CATALOGO_OFICIAL:
+                self._sembrar_catalogo(cursor)
 
             # Índices de alto rendimiento para acelerar consultas y reportes en Android
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_ventas_fecha_estado ON ventas(fecha_hora DESC, estado);")
@@ -999,7 +1023,7 @@ class DatabaseManager:
         except Exception as e:
             if conn:
                 conn.rollback()
-            print(f"Aviso sincronizando productos a SQLite local: {e}")
+            logger.warning("Aviso sincronizando productos a SQLite local: %s", e)
         finally:
             if conn:
                 conn.close()
@@ -1038,7 +1062,7 @@ class DatabaseManager:
         except Exception as e:
             if conn:
                 conn.rollback()
-            print(f"Aviso ajustando stock directo en SQLite: {e}")
+            logger.warning("Aviso ajustando stock directo en SQLite: %s", e)
             return 0
         finally:
             if conn:
@@ -1192,7 +1216,7 @@ class DatabaseManager:
         except Exception as e:
             if conn:
                 conn.rollback()
-            print(f"Aviso guardando venta en SQLite local: {e}")
+            logger.warning("Aviso guardando venta en SQLite local: %s", e)
             return {}
         finally:
             if conn:
@@ -1369,13 +1393,13 @@ class DatabaseManager:
                         cursor.execute(f"RELEASE SAVEPOINT {sp_name};")
                     except Exception:
                         pass
-                    print(f"Aviso omitiendo venta nube #{v.get('id')}: {ex_item}")
+                    logger.warning("Aviso omitiendo venta nube #%s: %s", v.get("id"), ex_item)
             conn.commit()
             return insertadas
         except Exception as e:
             if conn:
                 conn.rollback()
-            print(f"Aviso sincronizando ventas de nube a SQLite: {e}")
+            logger.warning("Aviso sincronizando ventas de nube a SQLite: %s", e)
             return insertadas
         finally:
             if conn:

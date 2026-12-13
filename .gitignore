@@ -28,6 +28,8 @@ ENV/
 services/bcv_cache.json
 reportes/
 scratch/
+logs/
+*.log
 
 # Cachés de imágenes y archivos temporales
 assets/cache_productos/*

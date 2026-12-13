@@ -25,9 +25,16 @@ path = "."
 exclude = [
     "tests",
     "reportes",
+    "logs",
+    "sql",
     "db_pos.db",
     ".env",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
 
 [tool.flet.cleanup]
 app = true

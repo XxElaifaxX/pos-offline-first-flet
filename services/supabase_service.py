@@ -16,8 +16,9 @@ Maneja las operaciones CRUD contra las tablas relacionales de Supabase (PostgreS
 """
 
 from datetime import datetime, date, timedelta
-import logging
-logger = logging.getLogger("supabase_service")
+from utils.logger import get_logger
+
+logger = get_logger("supabase_service")
 import threading
 from typing import Any, Dict, List, Optional, Tuple
 from supabase import Client, create_client
@@ -67,7 +68,7 @@ class SupabaseService:
                 return {item["clave"]: item["valor"] for item in res.data}
             return {}
         except Exception as e:
-            print(f"Error al obtener configuración de Supabase: {e}")
+            logger.warning("Error al obtener configuración de Supabase: %s", e)
             return {}
 
     def guardar_configuracion(self, clave: str, valor: str) -> bool:
@@ -78,7 +79,7 @@ class SupabaseService:
             ).execute()
             return True
         except Exception as e:
-            print(f"Error al guardar configuración: {e}")
+            logger.warning("Error al guardar configuración: %s", e)
             return False
 
     # =========================================================================
@@ -110,7 +111,7 @@ class SupabaseService:
                 db_local.sincronizar_productos_desde_nube(productos)
                 return db_local.obtener_productos_catalogo()
         except Exception as e:
-            print(f"Aviso al consultar productos en Supabase (usando SQLite local): {e}")
+            logger.warning("Aviso al consultar productos en Supabase (usando SQLite local): %s", e)
 
         return db_local.obtener_productos_catalogo()
 
@@ -164,7 +165,7 @@ class SupabaseService:
                 finally:
                     conn.close()
         except Exception as ex_loc:
-            print(f"Aviso actualizando producto en SQLite local: {ex_loc}")
+            logger.warning("Aviso actualizando producto en SQLite local: %s", ex_loc)
 
         res = (
             self.client.table("productos")
@@ -277,7 +278,7 @@ class SupabaseService:
                     payload_seguro["telefono"] = tel
                     self.client.table("clientes").insert(payload_seguro).execute()
             except Exception as e2:
-                print(f"Error en upsert_cliente: {e2}")
+                logger.warning("Error en upsert_cliente: %s", e2)
 
     def buscar_cliente(self, criterio: str) -> Optional[Dict[str, Any]]:
         """
@@ -324,7 +325,7 @@ class SupabaseService:
                     "direccion": dir_habitual,
                 }
         except Exception as e:
-            print(f"Error buscando cliente en Supabase clientes: {e}")
+            logger.warning("Error buscando cliente en Supabase clientes: %s", e)
 
         # 2. Fallback: buscar en ventas recientes
         try:
@@ -468,10 +469,10 @@ class SupabaseService:
 
             return True, ""
         except Exception as e:
-            print(f"Error al validar referencia en Supabase: {e}")
+            logger.warning("Error al validar referencia en Supabase: %s", e)
             return True, ""
         except Exception as e:
-            print(f"Error al validar referencia en Supabase: {e}")
+            logger.warning("Error al validar referencia en Supabase: %s", e)
             return True, ""
 
     # =========================================================================
@@ -553,7 +554,7 @@ class SupabaseService:
         except ValueError:
             raise
         except Exception as e_stock:
-            print(f"Advertencia al pre-validar stock en tiempo real: {e_stock}")
+            logger.warning("Advertencia al pre-validar stock en tiempo real: %s", e_stock)
 
         costo_del = round(max(0.0, float(delivery_usd or 0.0)), 2)
         total_usd = round(subtotal_prods + costo_del, 2)
@@ -639,7 +640,7 @@ class SupabaseService:
                 fecha_hora=ahora,
             )
         except Exception as ex_loc_v:
-            print(f"Aviso registrando venta en SQLite local: {ex_loc_v}")
+            logger.warning("Aviso registrando venta en SQLite local: %s", ex_loc_v)
 
         return {
             "venta_id": venta_id,
@@ -831,7 +832,7 @@ class SupabaseService:
                 })
             return resultado
         except Exception as e:
-            print(f"Error al listar apartados: {e}")
+            logger.warning("Error al listar apartados: %s", e)
             return []
 
     def crear_apartado(
@@ -1275,7 +1276,7 @@ class SupabaseService:
                 "meta_diaria": meta,
             }
         except Exception as e:
-            print(f"Error al calcular meta mensual: {e}")
+            logger.warning("Error al calcular meta mensual: %s", e)
             return {
                 "periodo": "mensual",
                 "clave": mes_clave,
@@ -1364,7 +1365,7 @@ class SupabaseService:
                 "por_notificar": por_notificar,
             }
         except Exception as e:
-            print(f"Error al calcular meta diaria: {e}")
+            logger.warning("Error al calcular meta diaria: %s", e)
             return {
                 "periodo": "diaria",
                 "clave": hoy,
@@ -1385,7 +1386,7 @@ class SupabaseService:
                 "fecha_alcanzada": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             }).eq("periodo", "diaria").eq("clave", clave).execute()
         except Exception as e:
-            print(f"Error al marcar meta notificada: {e}")
+            logger.warning("Error al marcar meta notificada: %s", e)
 
 
 # =============================================================================
@@ -1433,7 +1434,7 @@ def sincronizar_ventas_pendientes(page: Any, supabase_svc: SupabaseService) -> i
                 )
                 sincronizadas += 1
             except Exception as ex:
-                print(f"Error sincronizando venta offline a Supabase: {ex}")
+                logger.warning("Error sincronizando venta offline a Supabase: %s", ex)
                 pendientes_restantes.append(v)
 
         page.client_storage.set("ventas_offline", pendientes_restantes)

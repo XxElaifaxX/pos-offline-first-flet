@@ -11,6 +11,7 @@ Valida:
 
 import os
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -20,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import flet as ft
 from database import DatabaseManager
+from seed_demo import seed_demo_data
 from views.ventas_view import VentasView
 from views.inventario_view import InventarioView
 from views.estadisticas_view import EstadisticasView
@@ -30,22 +32,14 @@ class TestDatabasePerformanceAndIndexes(unittest.TestCase):
     """Verifica que la base de datos cuente con los índices y pragmas de alto rendimiento."""
 
     def setUp(self):
-        self.temp_db_path = f"test_perf_{int(time.time() * 1000)}.db"
+        self._tmp_dir = tempfile.TemporaryDirectory()
+        self.temp_db_path = os.path.join(self._tmp_dir.name, "test_perf.db")
         self.db = DatabaseManager(db_path=self.temp_db_path)
+        seed_demo_data(db_path=self.temp_db_path)
 
     def tearDown(self):
-        if os.path.exists(self.temp_db_path):
-            try:
-                os.remove(self.temp_db_path)
-            except Exception:
-                pass
-        for sufijo in ["-wal", "-shm"]:
-            archivo = self.temp_db_path + sufijo
-            if os.path.exists(archivo):
-                try:
-                    os.remove(archivo)
-                except Exception:
-                    pass
+        self.db.close()
+        self._tmp_dir.cleanup()
 
     def test_indices_de_rendimiento_creados(self):
         """Certifica que los 8 índices clave para la app móvil existan en SQLite."""
@@ -83,7 +77,7 @@ class TestDatabasePerformanceAndIndexes(unittest.TestCase):
         for _ in range(500):
             cursor.execute(
                 "SELECT id, nombre, precio_venta FROM productos WHERE codigo_barras = ?;",
-                ("PRD-001",),
+                ("DEMO-001",),
             )
             cursor.fetchone()
         duracion = time.perf_counter() - inicio

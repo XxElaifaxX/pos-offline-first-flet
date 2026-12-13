@@ -23,6 +23,9 @@ from typing import Any, Callable, Dict, List, Optional
 import urllib.request
 
 from services.supabase_service import SupabaseService
+from utils.logger import get_logger
+
+logger = get_logger("bcv_service")
 
 TIMEOUT_SEGUNDOS = 10
 _STORAGE_DIR = os.environ.get("FLET_APP_STORAGE_DATA") or os.path.dirname(os.path.abspath(__file__))
@@ -116,7 +119,7 @@ def guardar_cache_local(datos: Dict[str, Any]) -> None:
         with open(CACHE_FILENAME, "w", encoding="utf-8") as f:
             json.dump(datos, f, ensure_ascii=False, indent=2)
     except Exception as e:
-        print(f"Error al guardar cache local BCV: {e}")
+        logger.warning("Error al guardar cache local BCV: %s", e)
 
 
 def sincronizar_tasa(supabase_svc: SupabaseService) -> Dict[str, Any]:
@@ -156,7 +159,7 @@ def sincronizar_tasa(supabase_svc: SupabaseService) -> Dict[str, Any]:
                 "offline": False,
             }
         except Exception as ex:
-            print(f"Aviso: Consulta remota de tasa BCV falló ({ex}). Usando respaldo offline.")
+            logger.warning("Consulta remota de tasa BCV falló (%s). Usando respaldo offline.", ex)
             # 1. Intentar leer desde configuración en Supabase
             tasa_guardada = 0.0
             try:
@@ -196,7 +199,7 @@ def sincronizar_en_segundo_plano(
             try:
                 al_terminar(res)
             except Exception as e:
-                print(f"Error en callback de sincronización BCV: {e}")
+                logger.error("Error en callback de sincronización BCV: %s", e)
 
     hilo = threading.Thread(target=_tarea, name="HiloBCV", daemon=True)
     hilo.start()

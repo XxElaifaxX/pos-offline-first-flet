@@ -17,6 +17,7 @@ import unittest
 from unittest.mock import MagicMock
 
 from database import DatabaseManager
+from seed_demo import seed_demo_data
 from services.whatsapp_service import generar_imagen_recibo_png, mensaje_recibo_compra
 from views.estadisticas_view import EstadisticasView
 from views.inventario_view import InventarioView
@@ -82,6 +83,7 @@ class TestNuevasMejorasPOS(unittest.TestCase):
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.db_path = os.path.join(self.tmp_dir.name, "test_pos_mejoras.db")
         self.db = DatabaseManager(db_path=self.db_path)
+        seed_demo_data(db_path=self.db_path)
         self.page = DummyPage()
         self.supa = DummySupabaseSvc()
 
