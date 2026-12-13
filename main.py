@@ -58,8 +58,8 @@ class SistemaPOSMobile:
     def __init__(self, page: ft.Page) -> None:
         self.page = page
         self.env_report = validate_environment()
-        self.supabase_svc = SupabaseService()
         self.db = DatabaseManager()
+        self.supabase_svc = SupabaseService(db=self.db)
 
         # Tasa BCV inicial obtenida de inmediato desde bcv_cache.json (cero bloqueo UI)
         cache_ini = leer_cache_local()
@@ -657,15 +657,8 @@ class SistemaPOSMobile:
     # =========================================================================
 
     def _abrir_centro_sync_respaldo(self, e: ft.ControlEvent = None) -> None:
-        """Abre el centro de control para sincronizar cola offline y generar respaldo JSON en 1 toque."""
-        cola_pendiente = []
-        try:
-            if hasattr(self.page, "client_storage") and self.page.client_storage is not None:
-                cola_pendiente = self.page.client_storage.get("ventas_offline") or []
-        except Exception:
-            cola_pendiente = []
-
-        n_pendientes = len(cola_pendiente) if isinstance(cola_pendiente, list) else 0
+        """Abre el centro de control para sincronizar cola offline (`sync_outbox`) y respaldo JSON."""
+        n_pendientes = self.db.contar_outbox_pendiente("venta")
         lbl_estado_sync = ft.Text(
             f"Ventas en cola offline: {n_pendientes} pendiente(s)",
             size=12,
@@ -796,14 +789,8 @@ class SistemaPOSMobile:
         )
 
     def _actualizar_indicador_conexion(self, online: Optional[bool] = None) -> None:
-        """Actualiza el indicador visual compacto Nube / Local en la cabecera superior."""
-        cola_pendiente = []
-        try:
-            if hasattr(self.page, "client_storage") and self.page.client_storage is not None:
-                cola_pendiente = self.page.client_storage.get("ventas_offline") or []
-        except Exception:
-            cola_pendiente = []
-        n_pend = len(cola_pendiente) if isinstance(cola_pendiente, list) else 0
+        """Actualiza el indicador visual compacto Nube / Local usando `sync_outbox` en SQLite."""
+        n_pend = self.db.contar_outbox_pendiente("venta")
 
         if online is not None:
             self.estado_online = bool(online)

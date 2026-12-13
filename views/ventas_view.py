@@ -2439,19 +2439,10 @@ class VentasView:
                         "direccion": direccion_guardada,
                         "fecha_offline": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     }
-                    cola_offline = []
                     try:
-                        if hasattr(self.page, "client_storage") and self.page.client_storage is not None:
-                            cola_offline = self.page.client_storage.get("ventas_offline") or []
-                    except Exception:
-                        cola_offline = []
-
-                    cola_offline.append(payload_offline)
-                    try:
-                        if hasattr(self.page, "client_storage") and self.page.client_storage is not None:
-                            self.page.client_storage.set("ventas_offline", cola_offline)
+                        self.db.encolar_sync_outbox("venta", payload_offline)
                     except Exception as ex_st:
-                        print(f"Error guardando en client_storage: {ex_st}")
+                        print(f"Error guardando en sync_outbox SQLite: {ex_st}")
 
                     es_offline = True
                     venta_id_str = "(Guardada Offline)"

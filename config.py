@@ -14,10 +14,12 @@ except ImportError:
     pass
 
 # =============================================================================
-# CONEXIÓN A SUPABASE (PostgreSQL)
+# CONEXIÓN A SUPABASE (PostgreSQL + Auth Multi-Tenant RLS)
 # =============================================================================
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY = os.getenv("SUPABASE_KEY", "").strip()
+SUPABASE_EMAIL = os.getenv("SUPABASE_EMAIL", "").strip()
+SUPABASE_PASSWORD = os.getenv("SUPABASE_PASSWORD", "").strip()
 
 # =============================================================================
 # PARÁMETROS DEL NEGOCIO (100% ONLINE / DELIVERY)

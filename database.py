@@ -6,6 +6,7 @@ con llaves foráneas, y todas las operaciones CRUD y transacciones seguras (con 
 automático en caso de error) para el Sistema POS y Control de Inventario.
 """
 
+import json
 import os
 import sys
 import sqlite3
@@ -629,6 +630,27 @@ class DatabaseManager:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_productos_busqueda ON productos(codigo_barras, nombre);")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_clientes_busqueda ON clientes(telefono, nombre);")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_movimientos_prod_fecha ON movimientos_inventario(fecha_hora DESC, producto_id);")
+
+            # 10. Cola transaccional Offline-First (Outbox idempotente hacia Supabase)
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sync_outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    idempotency_key TEXT NOT NULL UNIQUE,
+                    entity_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending', 'synced', 'failed')),
+                    retry_count INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    synced_at TIMESTAMP
+                );
+                """
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sync_outbox_status ON sync_outbox(status, created_at);"
+            )
 
             conn.commit()
         except sqlite3.Error as e:
@@ -2921,6 +2943,181 @@ class DatabaseManager:
             return [dict(r) for r in detalles]
         except Exception:
             return []
+        finally:
+            if conn:
+                conn.close()
+
+    # =========================================================================
+    # COLA TRANSACCIONAL OFFLINE-FIRST (SYNC_OUTBOX IDEMPOTENTE)
+    # =========================================================================
+
+    def encolar_sync_outbox(
+        self,
+        entity_type: str,
+        payload: Dict[str, Any],
+        idempotency_key: Optional[str] = None,
+    ) -> str:
+        """Inserta un evento pendiente en `sync_outbox` con clave de idempotencia UUIDv4.
+
+        Args:
+            entity_type: Tipo de entidad (ej. ``"venta"``, ``"producto"``).
+            payload: Diccionario serializable a JSON con los datos a sincronizar.
+            idempotency_key: UUID opcional; si es ``None`` se genera un UUIDv4 nuevo.
+
+        Returns:
+            La `idempotency_key` asociada al registro en la cola.
+        """
+        key = (idempotency_key or "").strip() or str(uuid.uuid4())
+        payload_str = json.dumps(payload, ensure_ascii=False)
+        conn = None
+        try:
+            conn = self.obtener_conexion()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO sync_outbox
+                (idempotency_key, entity_type, payload_json, status, retry_count)
+                VALUES (?, ?, ?, 'pending', 0);
+                """,
+                (key, str(entity_type).strip() or "venta", payload_str),
+            )
+            conn.commit()
+            return key
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logger.error("Error encolando evento en sync_outbox (%s): %s", key, exc)
+            raise
+        finally:
+            if conn:
+                conn.close()
+
+    def listar_outbox_pendiente(
+        self,
+        entity_type: Optional[str] = None,
+        limite: int = 100,
+    ) -> List[Dict[str, Any]]:
+        """Lista los registros pendientes o fallidos (reintentables) de `sync_outbox`."""
+        conn = None
+        try:
+            conn = self.obtener_conexion()
+            cur = conn.cursor()
+            if entity_type:
+                filas = cur.execute(
+                    """
+                    SELECT id, idempotency_key, entity_type, payload_json, status,
+                           retry_count, last_error, created_at
+                    FROM sync_outbox
+                    WHERE status IN ('pending', 'failed') AND entity_type = ?
+                    ORDER BY id ASC
+                    LIMIT ?;
+                    """,
+                    (entity_type, int(limite)),
+                ).fetchall()
+            else:
+                filas = cur.execute(
+                    """
+                    SELECT id, idempotency_key, entity_type, payload_json, status,
+                           retry_count, last_error, created_at
+                    FROM sync_outbox
+                    WHERE status IN ('pending', 'failed')
+                    ORDER BY id ASC
+                    LIMIT ?;
+                    """,
+                    (int(limite),),
+                ).fetchall()
+
+            resultado: List[Dict[str, Any]] = []
+            for f in filas:
+                item = dict(f)
+                try:
+                    item["payload"] = json.loads(item["payload_json"])
+                except Exception:
+                    item["payload"] = {}
+                resultado.append(item)
+            return resultado
+        except Exception as exc:
+            logger.warning("Error consultando sync_outbox pendiente: %s", exc)
+            return []
+        finally:
+            if conn:
+                conn.close()
+
+    def contar_outbox_pendiente(self, entity_type: Optional[str] = None) -> int:
+        """Retorna el total de operaciones aún no sincronizadas en `sync_outbox`."""
+        conn = None
+        try:
+            conn = self.obtener_conexion()
+            if entity_type:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM sync_outbox WHERE status IN ('pending', 'failed') AND entity_type = ?;",
+                    (entity_type,),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM sync_outbox WHERE status IN ('pending', 'failed');"
+                ).fetchone()
+            return int(row["n"]) if row else 0
+        except Exception:
+            return 0
+        finally:
+            if conn:
+                conn.close()
+
+    def marcar_outbox_sincronizado(self, idempotency_key: str) -> None:
+        """Marca un registro de `sync_outbox` como `synced` tras confirmar persistencia remota."""
+        conn = None
+        try:
+            conn = self.obtener_conexion()
+            conn.execute(
+                """
+                UPDATE sync_outbox
+                SET status = 'synced',
+                    last_error = '',
+                    synced_at = CURRENT_TIMESTAMP
+                WHERE idempotency_key = ?;
+                """,
+                (str(idempotency_key).strip(),),
+            )
+            conn.commit()
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logger.warning("Error marcando outbox %s como synced: %s", idempotency_key, exc)
+        finally:
+            if conn:
+                conn.close()
+
+    def registrar_fallo_outbox(
+        self,
+        idempotency_key: str,
+        error_msg: str,
+        max_reintentos: int = 10,
+    ) -> None:
+        """Incrementa `retry_count` y conserva el evento para reintento idempotente posterior."""
+        conn = None
+        try:
+            conn = self.obtener_conexion()
+            row = conn.execute(
+                "SELECT retry_count FROM sync_outbox WHERE idempotency_key = ?;",
+                (str(idempotency_key).strip(),),
+            ).fetchone()
+            reintentos = (int(row["retry_count"]) if row else 0) + 1
+            nuevo_estado = "failed" if reintentos >= max_reintentos else "pending"
+            conn.execute(
+                """
+                UPDATE sync_outbox
+                SET retry_count = ?,
+                    status = ?,
+                    last_error = ?
+                WHERE idempotency_key = ?;
+                """,
+                (reintentos, nuevo_estado, str(error_msg)[:300], str(idempotency_key).strip()),
+            )
+            conn.commit()
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logger.warning("Error registrando fallo de outbox %s: %s", idempotency_key, exc)
         finally:
             if conn:
                 conn.close()
